@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ja" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>カード相場トラッカー</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root { --bg-dark: #0d1117; --bg-card: #161b22; --border: #30363d; }
+    body { background: var(--bg-dark); }
+    .navbar { background: var(--bg-card) !important; border-bottom: 1px solid var(--border); }
+    .stat-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.2rem; }
+    .table-dark { --bs-table-bg: var(--bg-card); --bs-table-hover-bg: rgba(255,255,255,0.04); }
+    thead.sticky-top th { background: #0d1117; border-bottom: 1px solid var(--border); }
+    .price-up { color: #ff6b6b; }
+    .price-down { color: #51cf66; }
+    .price-tag { font-family: 'Courier New', monospace; font-weight: 700; color: #ffc107; }
+    .cursor-pointer { cursor: pointer; }
+    .cursor-pointer:hover td { opacity: 0.85; }
+    .chart-container { position: relative; height: 280px; }
+    .badge-pokemon { background: #3d7dca !important; }
+    .badge-onepiece { background: #cc2222 !important; }
+    .modal-content { background: var(--bg-card) !important; border: 1px solid var(--border); }
+    .form-control, .form-select { background: #0d1117 !important; color: #e6edf3 !important; border-color: var(--border) !important; }
+    .form-control:focus, .form-select:focus { box-shadow: 0 0 0 2px rgba(255,193,7,0.3); }
+    .nav-tabs { border-bottom-color: var(--border); }
+    .nav-tabs .nav-link { color: #8b949e; border: none; }
+    .nav-tabs .nav-link.active { color: #fff; background: var(--bg-card); border: none; border-bottom: 2px solid #ffc107; }
+    .nav-tabs .nav-link:hover:not(.active) { color: #e6edf3; }
+    .empty-state { padding: 3rem; color: #8b949e; text-align: center; }
+    .spinner-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 9999; place-items: center; display: none; }
+  </style>
+</head>
+<body>
+
+<nav class="navbar navbar-dark px-3 py-2">
+  <span class="navbar-brand fw-bold fs-5">
+    <i class="bi bi-graph-up-arrow text-warning me-2"></i>カード相場トラッカー
+  </span>
+  <div class="d-flex align-items-center gap-2 ms-auto">
+    <small class="text-secondary d-none d-md-block" id="last-updated"></small>
+    <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#addModal">
+      <i class="bi bi-plus-lg"></i> 手動入力
+    </button>
+    <button class="btn btn-sm btn-warning" onclick="triggerScrape()" id="scrape-btn">
+      <i class="bi bi-arrow-clockwise"></i> 今すぐ更新
+    </button>
+  </div>
+</nav>
+
+<div class="container-fluid py-3 px-3 px-md-4">
+
+  <!-- Stats -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+      <div class="stat-card text-center">
+        <div class="text-secondary small mb-1">追跡中カード</div>
+        <div class="fs-2 fw-bold" id="s-total">–</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-card text-center">
+        <div class="text-secondary small mb-1">ポケモン</div>
+        <div class="fs-2 fw-bold text-primary" id="s-pokemon">–</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-card text-center">
+        <div class="text-secondary small mb-1">ワンピース</div>
+        <div class="fs-2 fw-bold text-danger" id="s-onepiece">–</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat-card">
+        <div class="text-secondary small mb-1">ポケモン最高値</div>
+        <div class="fw-bold small" id="s-top-name" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">–</div>
+        <div class="price-tag" id="s-top-price">–</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <ul class="nav nav-tabs mb-3">
+    <li class="nav-item">
+      <a class="nav-link active" href="#" data-tab="all" onclick="switchTab('all');return false">全体</a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link" href="#" data-tab="pokemon" onclick="switchTab('pokemon');return false">
+        <span class="badge badge-pokemon me-1">P</span>ポケモン
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link" href="#" data-tab="onepiece" onclick="switchTab('onepiece');return false">
+        <span class="badge badge-onepiece me-1">W</span>ワンピース
+      </a>
+    </li>
+  </ul>
+
+  <!-- Table -->
+  <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;overflow:hidden;">
+    <div class="table-responsive">
+      <table class="table table-dark table-hover align-middle mb-0">
+        <thead class="sticky-top">
+          <tr>
+            <th class="ps-3" style="width:40px">#</th>
+            <th>カード名</th>
+            <th class="d-none d-md-table-cell">ゲーム</th>
+            <th class="d-none d-sm-table-cell">レアリティ</th>
+            <th class="d-none d-lg-table-cell">セット</th>
+            <th class="text-end">現在価格</th>
+            <th class="text-end d-none d-sm-table-cell">前回比</th>
+            <th class="d-none d-lg-table-cell">更新日</th>
+            <th class="d-none d-md-table-cell">情報元</th>
+            <th style="width:32px"></th>
+          </tr>
+        </thead>
+        <tbody id="cards-tbody">
+          <tr><td colspan="10" class="empty-state">読み込み中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <small class="text-secondary mt-2 d-block">行をクリックすると価格履歴を表示</small>
+</div>
+
+<!-- Price History Modal -->
+<div class="modal fade" id="historyModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header border-secondary py-2">
+        <h6 class="modal-title fw-bold" id="history-title">価格履歴</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="chart-container mb-3">
+          <canvas id="priceChart"></canvas>
+        </div>
+        <table class="table table-dark table-sm">
+          <thead><tr><th>日時</th><th class="text-end">価格</th><th>情報元</th></tr></thead>
+          <tbody id="history-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Card Modal -->
+<div class="modal fade" id="addModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header border-secondary py-2">
+        <h6 class="modal-title fw-bold">カード価格を手動入力</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form id="add-form">
+          <div class="mb-3">
+            <label class="form-label small">ゲーム</label>
+            <select class="form-select" name="game">
+              <option value="pokemon">ポケモンカード</option>
+              <option value="onepiece">ワンピースカード</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small">カード名 <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" name="name" placeholder="例: リザードンVMAX" required>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col">
+              <label class="form-label small">レアリティ</label>
+              <input type="text" class="form-control" name="rarity" placeholder="SR, SAR, SP…">
+            </div>
+            <div class="col">
+              <label class="form-label small">セット名</label>
+              <input type="text" class="form-control" name="set_name" placeholder="例: OP-16">
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small">価格（円） <span class="text-danger">*</span></label>
+            <input type="number" class="form-control" name="price" min="1" placeholder="例: 150000" required>
+          </div>
+          <button type="submit" class="btn btn-warning w-100 fw-bold">保存する</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+let currentGame = 'all';
+let priceChart = null;
+
+const fmt = n => n != null ? '¥' + Number(n).toLocaleString('ja-JP') : '–';
+const fmtDate = s => s ? s.replace('T',' ').slice(0,16) : '–';
+
+function switchTab(game) {
+  currentGame = game;
+  document.querySelectorAll('[data-tab]').forEach(el =>
+    el.classList.toggle('active', el.dataset.tab === game)
+  );
+  loadCards(game);
+}
+
+function changeIndicator(latest, prev) {
+  if (prev == null) return '<span class="text-secondary">–</span>';
+  const d = latest - prev;
+  const pct = ((d / prev) * 100).toFixed(1);
+  if (d > 0) return `<span class="price-up small">▲ +${d.toLocaleString()}円 (+${pct}%)</span>`;
+  if (d < 0) return `<span class="price-down small">▼ ${d.toLocaleString()}円 (${pct}%)</span>`;
+  return '<span class="text-secondary small">±0</span>';
+}
+
+async function loadCards(game) {
+  const tbody = document.getElementById('cards-tbody');
+  tbody.innerHTML = '<tr><td colspan="10" class="empty-state">読み込み中…</td></tr>';
+  try {
+    const cards = await fetch(`/api/cards?game=${game}`).then(r => r.json());
+    if (!cards.length) {
+      tbody.innerHTML = '<tr><td colspan="10" class="empty-state">データがありません。手動入力または「今すぐ更新」で追加してください。</td></tr>';
+      return;
+    }
+    tbody.innerHTML = cards.map((c, i) => `
+      <tr class="cursor-pointer" onclick="showHistory(${c.id}, '${c.name.replace(/'/g,"\\'")}', '${c.game}')">
+        <td class="ps-3 text-secondary">${i + 1}</td>
+        <td class="fw-semibold">${c.name}</td>
+        <td class="d-none d-md-table-cell">
+          <span class="badge ${c.game === 'pokemon' ? 'badge-pokemon' : 'badge-onepiece'}">
+            ${c.game === 'pokemon' ? 'ポケモン' : 'ワンピース'}
+          </span>
+        </td>
+        <td class="d-none d-sm-table-cell"><span class="badge bg-secondary">${c.rarity || '–'}</span></td>
+        <td class="d-none d-lg-table-cell text-secondary small">${c.set_name || '–'}</td>
+        <td class="text-end price-tag">${fmt(c.latest_price)}</td>
+        <td class="text-end d-none d-sm-table-cell">${changeIndicator(c.latest_price, c.prev_price)}</td>
+        <td class="d-none d-lg-table-cell text-secondary small">${fmtDate(c.last_updated)}</td>
+        <td class="d-none d-md-table-cell text-secondary small">${c.source || '–'}</td>
+        <td><i class="bi bi-bar-chart-fill text-secondary" style="font-size:.8rem"></i></td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-state text-danger">エラー: ${e.message}</td></tr>`;
+  }
+}
+
+async function showHistory(cardId, name, game) {
+  document.getElementById('history-title').innerHTML =
+    `<span class="badge ${game === 'pokemon' ? 'badge-pokemon' : 'badge-onepiece'} me-2">${game === 'pokemon' ? 'P' : 'W'}</span>${name}`;
+  new bootstrap.Modal(document.getElementById('historyModal')).show();
+
+  try {
+    const history = await fetch(`/api/cards/${cardId}/history`).then(r => r.json());
+    if (!history.length) return;
+
+    document.getElementById('history-tbody').innerHTML = [...history].reverse().map(h => `
+      <tr>
+        <td class="text-secondary small">${fmtDate(h.recorded_at)}</td>
+        <td class="text-end price-tag" style="font-size:.95rem">${fmt(h.price)}</td>
+        <td class="text-secondary small">${h.source}</td>
+      </tr>
+    `).join('');
+
+    if (priceChart) priceChart.destroy();
+    priceChart = new Chart(document.getElementById('priceChart').getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: history.map(h => h.recorded_at.slice(0, 10)),
+        datasets: [{
+          label: '価格 (円)',
+          data: history.map(h => h.price),
+          borderColor: '#ffc107',
+          backgroundColor: 'rgba(255,193,7,0.08)',
+          tension: 0.35,
+          fill: true,
+          pointBackgroundColor: '#ffc107',
+          pointRadius: 4,
+          pointHoverRadius: 6,
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { labels: { color: '#8b949e', font: { size: 12 } } },
+          tooltip: {
+            callbacks: { label: ctx => '  ' + fmt(ctx.parsed.y) }
+          }
+        },
+        scales: {
+          x: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+          y: {
+            ticks: { color: '#8b949e', callback: v => v >= 10000 ? (v/10000).toFixed(0) + '万' : v.toLocaleString() },
+            grid: { color: '#21262d' }
+          }
+        }
+      }
+    });
+  } catch (e) { console.error(e); }
+}
+
+async function loadStats() {
+  try {
+    const [s, st] = await Promise.all([
+      fetch('/api/stats').then(r => r.json()),
+      fetch('/api/scrape/status').then(r => r.json()),
+    ]);
+    document.getElementById('s-total').textContent = s.total;
+    document.getElementById('s-pokemon').textContent = s.pokemon;
+    document.getElementById('s-onepiece').textContent = s.onepiece;
+    if (s.top_pokemon) {
+      document.getElementById('s-top-name').textContent = s.top_pokemon.name;
+      document.getElementById('s-top-price').textContent = fmt(s.top_pokemon.price);
+    }
+    if (st.last_updated) {
+      document.getElementById('last-updated').textContent = '最終更新: ' + fmtDate(st.last_updated);
+    }
+  } catch (e) {}
+}
+
+async function triggerScrape() {
+  const btn = document.getElementById('scrape-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> 更新中…';
+
+  await fetch('/api/scrape', { method: 'POST' });
+
+  const poll = setInterval(async () => {
+    const st = await fetch('/api/scrape/status').then(r => r.json());
+    if (!st.scraping) {
+      clearInterval(poll);
+      btn.disabled = false;
+      btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i> 今すぐ更新';
+      loadCards(currentGame);
+      loadStats();
+    }
+  }, 2500);
+
+  setTimeout(() => {
+    clearInterval(poll);
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i> 今すぐ更新';
+  }, 90000);
+}
+
+document.getElementById('add-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  const res = await fetch('/api/prices', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (res.ok) {
+    bootstrap.Modal.getInstance(document.getElementById('addModal')).hide();
+    e.target.reset();
+    loadCards(currentGame);
+    loadStats();
+  } else {
+    alert('保存に失敗しました');
+  }
+});
+
+loadCards('all');
+loadStats();
+</script>
+</body>
+</html>
